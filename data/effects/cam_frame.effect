@@ -1,0 +1,157 @@
+uniform float4x4 ViewProj;
+uniform texture2d image;
+
+uniform float2 output_size;
+uniform float2 source_size;
+uniform float padding;
+
+uniform int shape_type;
+uniform float4 radii;
+uniform float super_n;
+uniform float2 shape_scale;
+uniform float shape_size;
+
+uniform bool border_enabled;
+uniform float border_width;
+uniform float4 border_color;
+
+uniform bool shadow_enabled;
+uniform float2 shadow_offset;
+uniform float shadow_blur;
+uniform float shadow_spread;
+uniform float4 shadow_color;
+
+uniform float zoom;
+uniform float2 pan;
+
+sampler_state textureSampler
+{
+	Filter = Linear;
+	AddressU = Clamp;
+	AddressV = Clamp;
+};
+
+struct VertData
+{
+	float4 pos : POSITION;
+	float2 uv : TEXCOORD0;
+};
+
+VertData VSDefault(VertData v_in)
+{
+	VertData vert_out;
+	vert_out.pos = mul(float4(v_in.pos.xyz, 1.0), ViewProj);
+	vert_out.uv = v_in.uv;
+	return vert_out;
+}
+
+float rounded_box_sdf(float2 point, float2 half_size, float4 corner_radii)
+{
+	float radius;
+
+	if (point.x < 0.0)
+		radius = point.y < 0.0 ? corner_radii.x : corner_radii.w;
+	else
+		radius = point.y < 0.0 ? corner_radii.y : corner_radii.z;
+
+	float2 q = abs(point) - half_size + radius;
+	return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - radius;
+}
+
+float superellipse_sdf(float2 point, float2 half_size, float exponent)
+{
+	float2 safe_size = max(half_size, float2(0.5, 0.5));
+	float2 q = abs(point) / safe_size;
+	float2 powered = float2(pow(q.x, exponent), pow(q.y, exponent));
+	float field = powered.x + powered.y - 1.0;
+	float2 gradient = exponent * float2(
+		pow(max(q.x, 0.000001), exponent - 1.0) / safe_size.x,
+		pow(max(q.y, 0.000001), exponent - 1.0) / safe_size.y
+	);
+	float distance_limit = max(safe_size.x, safe_size.y);
+	return clamp(field / max(length(gradient), 0.0001), -distance_limit, distance_limit);
+}
+
+float shape_sdf(float2 point, float2 half_size, float radius_growth)
+{
+	half_size = max(half_size, float2(0.5, 0.5));
+
+	if (shape_type == 0 || shape_type == 3) {
+		float max_radius = min(half_size.x, half_size.y);
+		float4 adjusted_radii = clamp(radii + radius_growth, 0.0, max_radius);
+		return rounded_box_sdf(point, half_size, adjusted_radii);
+	}
+
+	if (shape_type == 2)
+		return length(point) - min(half_size.x, half_size.y);
+
+	return superellipse_sdf(point, half_size, super_n);
+}
+
+float coverage(float distance, float softness)
+{
+	softness = max(softness, 1.0);
+	return 1.0 - smoothstep(-softness, softness, distance);
+}
+
+float4 over(float4 foreground, float4 background)
+{
+	return foreground + background * (1.0 - foreground.a);
+}
+
+float4 PSFrame(VertData v_in) : TARGET
+{
+	float2 pixel = v_in.uv * output_size;
+	float2 point = pixel - output_size * 0.5;
+	float2 shape_half_size;
+
+	if (shape_type == 2 || shape_type == 3) {
+		float half_side = max(min(source_size.x, source_size.y) * shape_size * 0.5, 0.5);
+		shape_half_size = float2(half_side, half_side);
+	} else {
+		shape_half_size = max(source_size * shape_scale * 0.5, float2(0.5, 0.5));
+	}
+
+	float distance = shape_sdf(point, shape_half_size, 0.0);
+	float outer_mask = coverage(distance, 1.0);
+
+	float shadow_alpha = 0.0;
+	if (shadow_enabled) {
+		float2 shadow_half_size = max(shape_half_size + shadow_spread, float2(0.5, 0.5));
+		float shadow_distance = shape_sdf(point - shadow_offset, shadow_half_size, shadow_spread);
+		shadow_alpha = coverage(shadow_distance, shadow_blur) * shadow_color.a;
+		shadow_alpha *= 1.0 - outer_mask;
+	}
+
+	float inner_mask = outer_mask;
+	float border_alpha = 0.0;
+	if (border_enabled && border_width > 0.0) {
+		float safe_border = min(border_width, min(shape_half_size.x, shape_half_size.y));
+		inner_mask = coverage(distance + safe_border, 1.0);
+		border_alpha = max(outer_mask - inner_mask, 0.0) * border_color.a;
+	}
+
+	float2 source_uv = (pixel - padding) / source_size;
+	source_uv = (source_uv - 0.5) / zoom + 0.5 + pan;
+
+	float4 source_color = float4(0.0, 0.0, 0.0, 0.0);
+	if (source_uv.x >= 0.0 && source_uv.x <= 1.0 && source_uv.y >= 0.0 && source_uv.y <= 1.0)
+		source_color = image.Sample(textureSampler, source_uv);
+
+	// OBS composites premultiplied colors. Scale the sampled premultiplied
+	// source by the shape mask and premultiply generated layer colors here.
+	float4 shadow_layer = float4(shadow_color.rgb * shadow_alpha, shadow_alpha);
+	float4 border_layer = float4(border_color.rgb * border_alpha, border_alpha);
+	float4 image_layer = source_color * inner_mask;
+
+	return over(image_layer, over(border_layer, shadow_layer));
+}
+
+technique Draw
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader = PSFrame(v_in);
+	}
+}
