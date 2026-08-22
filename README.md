@@ -15,8 +15,10 @@ Download the newest package from
 
 ### Windows
 
-1. Download the `windows-x64.exe` installer.
-2. Run it, then restart OBS.
+1. Download the `windows-x64.zip` archive.
+2. Extract its `obs-cam-frame` folder into
+   `%APPDATA%\obs-studio\plugins\`.
+3. Restart OBS.
 
 ### macOS
 
