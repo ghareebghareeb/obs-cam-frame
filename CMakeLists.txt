@@ -19,7 +19,8 @@ if(USE_LOCAL_OBS_APP_SDK)
       URL https://github.com/obsproject/obs-studio/archive/refs/tags/31.1.1.tar.gz
       URL_HASH SHA256=39751f067bacc13d44b116c5138491b5f1391f91516d3d590d874edd21292291
       DOWNLOAD_EXTRACT_TIMESTAMP TRUE
-      SOURCE_SUBDIR headers-only
+      SOURCE_SUBDIR
+      headers-only
     )
     FetchContent_MakeAvailable(obs_headers)
     set(OBS_SOURCE_DIR "${obs_headers_SOURCE_DIR}")

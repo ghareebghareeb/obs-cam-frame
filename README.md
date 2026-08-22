@@ -138,6 +138,11 @@ This version intentionally excludes face detection, inner shadows, glow,
 gradient borders, presets, hotkeys, animation, and Gaussian alpha-following
 blur.
 
+## Support
+
+Report bugs or request features through
+[GitHub Issues](https://github.com/ghareebghareeb/obs-cam-frame/issues).
+
 ## License
 
 GPL-2.0-or-later. See [LICENSE](LICENSE).
